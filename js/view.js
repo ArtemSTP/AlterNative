@@ -1,8 +1,9 @@
 /**
  * SheetView — рендер листов и редактирование ячеек
  *
- * Модель: { sheets: [ { name, data: string[][], fonts?, colWidths?, rows?, cols?,
- *                      rowHeights?, merges?, zoom? } ] }
+ * Модель (in-memory legacy; на диске — schema 2, см. js/schema-v2.js):
+ * { sheets: [ { name, data: string[][], fonts?, colWidths?, rows?, cols?,
+ *               rowHeights?, merges?, zoom? } ] }
  * rows/cols — видимый размер сетки (необязательно).
  * fonts и colWidths — разреженные объекты: "row:col" и "1" (номер столбца).
  * rowHeights — разреженный объект "1" → высота строки в px (по умолчанию 20).
@@ -25,18 +26,22 @@ const SheetView = (() => {
     let tabsEl = null;
     let containerEl = null;
     let onChange = null;
+    let onActiveChange = null;
+    let readOnly = false;
 
     let workbook = { sheets: [] };
     let activeIndex = 0;
     const dirty = new Set(); // "sheet:row:col"
     let structuralDirty = false;
+    let pinch = null; // активный жест двумя пальцами
 
     const measureCtx = document.createElement('canvas').getContext('2d');
 
-    function init(tabs, container, callback) {
+    function init(tabs, container, callback, activeCallback) {
         tabsEl = tabs;
         containerEl = container;
         onChange = callback;
+        onActiveChange = activeCallback || null;
 
         // Ctrl + колесо над таблицей — масштаб; обычное колесо — обычный скролл
         if (containerEl && !containerEl.dataset.zoomBound) {
@@ -46,7 +51,68 @@ const SheetView = (() => {
                 e.preventDefault(); // не даём браузеру зумить всю страницу
                 setZoom(getZoom() * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
             }, { passive: false });
+
+            bindPinch(containerEl);
         }
+    }
+
+    function touchDistance(a, b) {
+        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    }
+
+    /**
+     * Два пальца над таблицей — масштаб области, а не всей страницы.
+     * Пределы те же, что у ctrl+колеса (ZOOM_MIN..ZOOM_MAX).
+     */
+    function bindPinch(el) {
+        el.addEventListener('touchstart', (e) => {
+            if (e.touches.length !== 2 || !getActiveSheet()) {
+                pinch = null;
+                return;
+            }
+            pinch = {
+                distance: touchDistance(e.touches[0], e.touches[1]),
+                zoom: getZoom(),
+                changed: false
+            };
+        }, { passive: true });
+
+        el.addEventListener('touchmove', (e) => {
+            if (!pinch || e.touches.length !== 2) return;
+
+            const distance = touchDistance(e.touches[0], e.touches[1]);
+            if (!pinch.distance || !distance) return;
+
+            e.preventDefault(); // страница не должна зумиться сама
+
+            const before = getZoom();
+            const applied = setZoom(pinch.zoom * distance / pinch.distance, true);
+            if (applied === before) return;
+            pinch.changed = true;
+
+            // Точка между пальцами остаётся на месте
+            const rect = el.getBoundingClientRect();
+            const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+            const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+            const ratio = applied / before;
+            el.scrollLeft = (el.scrollLeft + midX) * ratio - midX;
+            el.scrollTop = (el.scrollTop + midY) * ratio - midY;
+        }, { passive: false });
+
+        function finish() {
+            if (!pinch) return;
+            const changed = pinch.changed;
+            pinch = null;
+            // Одно сохранение черновика на весь жест, а не на каждый touchmove
+            if (changed) notify();
+        }
+
+        el.addEventListener('touchend', finish);
+        el.addEventListener('touchcancel', finish);
+
+        // iOS Safari: gesture-события иначе зумируют всю страницу
+        el.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+        el.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false });
     }
 
     function emptyWorkbook() {
@@ -54,6 +120,9 @@ const SheetView = (() => {
     }
 
     function setWorkbook(json) {
+        // v2-документ разворачиваем в legacy-модель (data + side-maps);
+        // legacy и пустую книгу оставляем как есть.
+        if (typeof SchemaV2 !== 'undefined') json = SchemaV2.normalize(json);
         workbook = json && Array.isArray(json.sheets) ? json : { sheets: [] };
         if (!workbook.sheets.length) workbook = emptyWorkbook();
         activeIndex = 0;
@@ -79,6 +148,7 @@ const SheetView = (() => {
         if (index >= 0 && index < workbook.sheets.length) {
             activeIndex = index;
             render();
+            if (onActiveChange) onActiveChange(index);
         }
     }
 
@@ -334,7 +404,7 @@ const SheetView = (() => {
                     td.colSpan = Math.min(merge.c1, cols - 1) - merge.c0 + 1;
                     td.rowSpan = Math.min(merge.r1, rows - 1) - merge.r0 + 1;
                 }
-                td.contentEditable = 'true';
+                td.contentEditable = readOnly ? 'false' : 'true';
                 td.spellcheck = false;
                 td.dataset.row = String(r);
                 td.dataset.col = String(c);
@@ -356,13 +426,15 @@ const SheetView = (() => {
                     : (sheet.borders && sheet.borders[key]));
                 if (dirty.has(cellKey(sheet, r, c))) td.classList.add('modified');
 
-                td.addEventListener('input', () => commitCell(td, sheet, r, c));
-                td.addEventListener('paste', (e) => {
-                    // Вставляем только текст, сохраняя переводы строк
-                    e.preventDefault();
-                    const text = (e.clipboardData || window.clipboardData).getData('text');
-                    document.execCommand('insertText', false, text.replace(/\r\n/g, '\n'));
-                });
+                if (!readOnly) {
+                    td.addEventListener('input', () => commitCell(td, sheet, r, c));
+                    td.addEventListener('paste', (e) => {
+                        // Вставляем только текст, сохраняя переводы строк
+                        e.preventDefault();
+                        const text = (e.clipboardData || window.clipboardData).getData('text');
+                        document.execCommand('insertText', false, text.replace(/\r\n/g, '\n'));
+                    });
+                }
 
                 tr.appendChild(td);
             }
@@ -396,6 +468,11 @@ const SheetView = (() => {
         td.classList.add('modified');
         fitColumn(sheet, c);
         notify();
+
+        // Граница события для undo/redo: ячейка зафиксирована
+        if (containerEl) {
+            containerEl.dispatchEvent(new CustomEvent('sheet-commit', { bubbles: true }));
+        }
     }
 
     function fitColumn(sheet, c) {
@@ -470,6 +547,50 @@ const SheetView = (() => {
         const sheet = getActiveSheet();
         if (!sheet || !sheet.data[r]) return '';
         return sheet.data[r][c] != null ? String(sheet.data[r][c]) : '';
+    }
+
+    /** Есть ли в активном листе хотя бы одна непустая ячейка. */
+    function hasContent() {
+        const sheet = getActiveSheet();
+        if (!sheet || !Array.isArray(sheet.data)) return false;
+        return sheet.data.some(row => Array.isArray(row) &&
+            row.some(cell => String(cell == null ? '' : cell).trim() !== ''));
+    }
+
+    /**
+     * Заменить данные активного листа строками — импорт markdown-таблицы.
+     * Форматирование, объединения и явные размеры сбрасываются: в markdown
+     * их нет, а старые могли бы исказить новую сетку.
+     * @param {Array<Array<string>>} rows
+     * @returns {{rows: number, cols: number}}
+     */
+    function replaceRows(rows) {
+        const sheet = getActiveSheet();
+        if (!sheet) return { rows: 0, cols: 0 };
+
+        const list = Array.isArray(rows) ? rows : [];
+        const data = list.map(row => (Array.isArray(row) ? row : [])
+            .map(cell => cell == null ? '' : String(cell)));
+        const width = data.reduce((max, row) => Math.max(max, row.length), 0);
+
+        sheet.data = data;
+        delete sheet.rows;
+        delete sheet.cols;
+        delete sheet.merges;
+        delete sheet.fonts;
+        delete sheet.borders;
+        delete sheet.colWidths;
+        delete sheet.rowHeights;
+
+        dirty.clear();
+        structuralDirty = true;
+        render();
+
+        // Как после открытия файла: подогнать ширину под содержимое
+        for (let c = 0; c < width; c++) fitColumn(sheet, c);
+        notify();
+
+        return { rows: data.length, cols: width };
     }
 
     function setCellValue(r, c, value) {
@@ -807,7 +928,11 @@ const SheetView = (() => {
         return Number.isFinite(z) && z > 0 ? clampZoom(z) : 1;
     }
 
-    function setZoom(value) {
+    /**
+     * @param {number} value
+     * @param {boolean} [silent] — не дёргать onChange (pinch сохраняет черновик один раз в конце)
+     */
+    function setZoom(value, silent) {
         const sheet = getActiveSheet();
         if (!sheet) return 1;
 
@@ -821,7 +946,7 @@ const SheetView = (() => {
         if (table) table.style.zoom = z;
 
         structuralDirty = true;
-        notify();
+        if (!silent) notify();
         return z;
     }
 
@@ -952,6 +1077,21 @@ const SheetView = (() => {
         notify();
     }
 
+    /**
+     * Режим «только просмотр»: ячейки не редактируются.
+     * @param {boolean} flag
+     */
+    function setReadOnly(flag) {
+        const next = !!flag;
+        if (next === readOnly) return;
+        readOnly = next;
+        render();
+    }
+
+    function isReadOnly() {
+        return readOnly;
+    }
+
     return {
         init,
         emptyWorkbook,
@@ -971,6 +1111,8 @@ const SheetView = (() => {
         getGrid,
         ensureSize,
         getCellValue,
+        hasContent,
+        replaceRows,
         setCellValue,
         getCellFont,
         setCellFont,
@@ -992,6 +1134,8 @@ const SheetView = (() => {
         setBorders,
         setBordersAll,
         clearBorders,
-        refresh
+        refresh,
+        setReadOnly,
+        isReadOnly
     };
 })();

@@ -85,11 +85,25 @@ const GitHubAPI = (() => {
         }
     }
 
+    // Без подсказки 401/403/404 выглядят одинаково и не объясняют, что чинить.
+    function statusHint(status) {
+        if (status === 401) {
+            return ' Токен недействителен или истёк — создайте новый PAT с доступом Contents: read/write.';
+        }
+        if (status === 403) {
+            return ' Нет доступа: проверьте права токена (Contents: read/write) и лимит запросов GitHub.';
+        }
+        if (status === 404) {
+            return ' Репозиторий, ветка или файл недоступны: проверьте owner/repo, ветку и доступ токена.';
+        }
+        return '';
+    }
+
     async function apiError(operation, res) {
         let body = null;
         try { body = await res.json(); } catch (e) { /* ignore */ }
-        const err = new Error(`${operation}: ${res.status} ${res.statusText}` +
-            (body && body.message ? ` — ${body.message}` : ''));
+        const text = body && body.message ? ` — ${body.message}` : '';
+        const err = new Error(`${operation}: ${res.status} ${res.statusText}${text}${statusHint(res.status)}`);
         err.status = res.status;
         return err;
     }
@@ -116,7 +130,7 @@ const GitHubAPI = (() => {
 
     /**
      * Дерево файлов ветки (рекурсивно).
-     * Возвращает только папки и .json — остальные файлы приложению не нужны.
+     * Возвращает папки, .json (таблицы/документы) и .md (markdown).
      */
     async function getTree(folder) {
         const url = `${baseUrl}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`;
@@ -126,7 +140,9 @@ const GitHubAPI = (() => {
             if (res.status === 404) {
                 const names = await branchNames();
                 const suffix = names.length ? ` Доступные ветки: ${names.join(', ')}.` : '';
-                const err = new Error(`GitHub API tree: ветка «${ref}» не найдена.${suffix}`);
+                const err = new Error(`GitHub API tree: репозиторий «${owner}/${repo}» ` +
+                    `или ветка «${ref}» недоступны.${suffix} ` +
+                    'Проверьте owner/repo, ветку и токен (Contents: read).');
                 err.status = 404;
                 throw err;
             }
@@ -139,7 +155,7 @@ const GitHubAPI = (() => {
 
         for (const entry of data.tree || []) {
             if (entry.type !== 'tree' && entry.type !== 'blob') continue;
-            if (entry.type === 'blob' && !/\.json$/i.test(entry.path)) continue;
+            if (entry.type === 'blob' && !/\.(json|md)$/i.test(entry.path)) continue;
             if (prefix && entry.path !== prefix && !entry.path.startsWith(prefix + '/')) continue;
 
             items.push({
@@ -152,7 +168,24 @@ const GitHubAPI = (() => {
         return items;
     }
 
-    async function readFile(filePath) {
+    /**
+     * Файл через Git Blobs API: Contents API не отдаёт content для файлов >1 МБ,
+     * а в таблицах такие JSON встречаются.
+     */
+    async function readBlob(sha) {
+        if (!sha) throw new Error('GitHub API read: не удалось определить sha файла');
+        const res = await request(`${baseUrl}/repos/${owner}/${repo}/git/blobs/${sha}`,
+            { headers: headers() });
+        if (!res.ok) throw await apiError('GitHub API read (blob)', res);
+        const blob = await res.json();
+        return decodeBase64Utf8(blob.content);
+    }
+
+    /**
+     * @param {string} filePath
+     * @param {boolean} [metaOnly] — только sha, без загрузки содержимого
+     */
+    async function readFile(filePath, metaOnly) {
         const url = `${baseUrl}/repos/${owner}/${repo}/contents/${encodePath(filePath)}` +
             `?ref=${encodeURIComponent(ref)}`;
         const res = await request(url, { headers: headers() });
@@ -162,10 +195,15 @@ const GitHubAPI = (() => {
         if (Array.isArray(data)) {
             throw new Error('GitHub API read: по этому пути находится папка, а не файл');
         }
-        return {
-            content: decodeBase64Utf8(data.content),
-            lastCommitId: data.sha
-        };
+
+        if (metaOnly) return { content: '', lastCommitId: data.sha };
+
+        // encoding === 'none' — файл больше 1 МБ, content пустой
+        const content = data.encoding === 'none'
+            ? await readBlob(data.sha)
+            : decodeBase64Utf8(data.content);
+
+        return { content, lastCommitId: data.sha };
     }
 
     async function saveFile(filePath, content, message, lastCommitId, forceCreate) {
@@ -200,14 +238,44 @@ const GitHubAPI = (() => {
                 throw conflict;
             }
             throw new Error(`GitHub API save: ${res.status} ${res.statusText}` +
-                (text ? ` — ${text}` : ''));
+                (text ? ` — ${text}` : '') + statusHint(res.status));
         }
 
         return res.json();
     }
 
+    async function deleteFile(filePath) {
+        const url = `${baseUrl}/repos/${owner}/${repo}/contents/${encodePath(filePath)}`;
+        let sha = null;
+
+        const meta = await request(`${url}?ref=${encodeURIComponent(ref)}`, {
+            headers: headers()
+        });
+        if (meta.ok) {
+            const data = await meta.json();
+            sha = data.sha;
+        }
+
+        const body = { message: `Delete ${filePath} via Excel Viewer`, branch: ref };
+        if (sha) body.sha = sha;
+
+        const res = await request(url, {
+            method: 'DELETE',
+            headers: headers({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(body)
+        });
+
+        if (!res.ok) {
+            const text = String(await res.text().catch(() => ''));
+            throw new Error(`GitHub API delete: ${res.status} ${res.statusText}` +
+                (text ? ` — ${text}` : ''));
+        }
+        return true;
+    }
+
+    // Публичный репозиторий читается и без токена (токен нужен для записи и приватных репозиториев)
     function isInitialized() {
-        return !!(owner && repo && token);
+        return !!(owner && repo);
     }
 
     return {
@@ -215,6 +283,7 @@ const GitHubAPI = (() => {
         getTree,
         readFile,
         saveFile,
+        deleteFile,
         isInitialized,
         get owner() { return owner; },
         get repo() { return repo; },

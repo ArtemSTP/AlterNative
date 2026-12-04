@@ -165,9 +165,24 @@ const GitLabAPI = (() => {
         return res.json();
     }
 
+    async function deleteFile(filePath) {
+        const encoded = encodeURIComponent(filePath);
+        const url = `${baseUrl}/projects/${projectId}/repository/files/${encoded}` +
+            `?branch=${encodeURIComponent(ref)}`;
+        const res = await fetch(url, { method: 'DELETE', headers: headers() });
+
+        if (!res.ok) {
+            throw apiError('GitLab API delete', res, await res.json().catch(() => null));
+        }
+        return true;
+    }
+
     function isInitialized() {
         return !!(baseUrl && projectId && token);
     }
 
-    return { init, getTree, readFile, saveFile, isInitialized, get ref() { return ref; } };
+    return {
+        init, getTree, readFile, saveFile, deleteFile, isInitialized,
+        get ref() { return ref; }
+    };
 })();

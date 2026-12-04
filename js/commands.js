@@ -16,6 +16,7 @@
  * B1->C3 size = 200% | normalize
  * border B12 = up, right | all | null | left/right/up/down
  * clear A1 -> C3 | clear E10, F11 — значения чисто, type = default
+ * add таблица.json — вставить таблицу в документ (блоки оформления)
  * help — список команд
  */
 const Commands = (() => {
@@ -933,9 +934,30 @@ const Commands = (() => {
         return { ranges: touched };
     }
 
+    // ---------- add: таблица в документ ----------
+
+    async function execAdd(text) {
+        const match = /^add\s+(.+?)\s*$/i.exec(text);
+        if (!match) throw syntaxError();
+
+        const path = match[1].replace(/^["']|["']$/g, '').trim();
+        if (!path) throw syntaxError();
+
+        if (typeof DocView === 'undefined' || !DocView.hasDocument()) {
+            throw new Error('Команда add доступна только в открытом документе');
+        }
+
+        const rows = await Core.readTableRows(path);
+        DocView.addTable(rows, { source: path, header: true });
+        return true;
+    }
+
     function execute(line) {
         const text = String(line || '').trim();
         if (!text) throw syntaxError();
+
+        // add читает файл из проекта — команда асинхронная
+        if (/^add\s/i.test(text)) return execAdd(text);
 
         if (!isStructured(text)) {
             const elements = [{ type: 'command', text }];

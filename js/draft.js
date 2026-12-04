@@ -18,6 +18,10 @@ const Draft = (() => {
                     dirtyKeys: state.dirtyKeys || [],
                     structuralDirty: !!state.structuralDirty,
                     activeIndex: state.activeIndex || 0,
+                    document: state.document || null,
+                    docDirty: !!state.docDirty,
+                    docBase: state.docBase || '',
+                    viewMode: state.viewMode || 'sheet',
                     core: state.core || null,
                     savedAt: new Date().toISOString()
                 }));

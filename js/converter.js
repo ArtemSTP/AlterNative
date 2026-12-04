@@ -1,6 +1,11 @@
 /**
  * Converter — JSON ↔ XLSX через ExcelJS
- * 
+ *
+ * Персистентный формат excel-JSON — schema 2 (см. js/schema-v2.js):
+ * sheets[].columns / rows / cells. Формат ниже — legacy/in-memory модель:
+ * её возвращает Converter.parse() и принимает jsonToXlsx(); на диске она
+ * больше не хранится (v2 разворачивается в неё на чтении, см. Core.readRaw).
+ *
  * Формат JSON:
  * {
  *   "sheets": [
@@ -164,6 +169,7 @@ const Converter = (() => {
      * @returns {Promise<ArrayBuffer>}
      */
     async function jsonToXlsx(json) {
+        if (typeof SchemaV2 !== 'undefined') json = SchemaV2.normalize(json);
         const workbook = new ExcelJS.Workbook();
 
         for (const sheet of json.sheets) {
@@ -255,16 +261,13 @@ const Converter = (() => {
     }
 
     /**
-     * Скачать файл в браузере
-     * @param {ArrayBuffer} buffer
+     * Скачать готовый Blob в браузере
+     * @param {Blob} blob
      * @param {string} filename
      */
     let lastDownload = null;
 
-    function download(buffer, filename) {
-        const blob = new Blob([buffer], {
-            type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        });
+    function downloadBlob(blob, filename) {
         const url = URL.createObjectURL(blob);
 
         if (lastDownload) {
@@ -294,6 +297,19 @@ const Converter = (() => {
     }
 
     /**
+     * Скачать данные файла в браузере.
+     * @param {ArrayBuffer|Uint8Array} buffer
+     * @param {string} filename
+     * @param {string} [mime]
+     */
+    function download(buffer, filename, mime) {
+        const blob = new Blob([buffer], {
+            type: mime || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        });
+        return downloadBlob(blob, filename);
+    }
+
+    /**
      * Прочитать файл как ArrayBuffer
      * @param {File} file
      * @returns {Promise<ArrayBuffer>}
@@ -308,12 +324,97 @@ const Converter = (() => {
     }
 
     /**
+     * Прочитать текстовый файл (markdown)
+     * @param {File} file
+     * @returns {Promise<string>}
+     */
+    function readText(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = reject;
+            reader.readAsText(file, 'utf-8');
+        });
+    }
+
+    /** UTF-8 с откатом на windows-1251 (частый случай для CSV). */
+    function decodeText(buffer) {
+        const bytes = new Uint8Array(buffer);
+        try {
+            return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch (e) {
+            return new TextDecoder('windows-1251').decode(bytes);
+        }
+    }
+
+    function detectDelimiter(text) {
+        const line = String(text || '').split(/\r?\n/).find(row => row.trim()) || '';
+        let best = ',';
+        let bestCount = 0;
+
+        for (const delimiter of [';', ',', '\t']) {
+            const count = line.split(delimiter).length - 1;
+            if (count > bestCount) {
+                best = delimiter;
+                bestCount = count;
+            }
+        }
+        return bestCount > 0 ? best : ',';
+    }
+
+    /** CSV → массив массивов (кавычки, "", разделитель ; , таб). */
+    function parseCsv(text) {
+        const source = String(text == null ? '' : text);
+        const delimiter = detectDelimiter(source);
+        const rows = [];
+        let row = [];
+        let cell = '';
+        let quoted = false;
+
+        for (let i = 0; i < source.length; i++) {
+            const ch = source[i];
+
+            if (quoted) {
+                if (ch === '"') {
+                    if (source[i + 1] === '"') {
+                        cell += '"';
+                        i++;
+                    } else {
+                        quoted = false;
+                    }
+                } else {
+                    cell += ch;
+                }
+                continue;
+            }
+
+            if (ch === '"') quoted = true;
+            else if (ch === delimiter) { row.push(cell); cell = ''; }
+            else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+            else if (ch !== '\r') cell += ch;
+        }
+
+        if (cell !== '' || row.length) {
+            row.push(cell);
+            rows.push(row);
+        }
+
+        return rows.filter(item => item.some(value => String(value).trim() !== ''));
+    }
+
+    /** CSV-файл → массив строк. */
+    async function csvToRows(file) {
+        return parseCsv(decodeText(await readFile(file)));
+    }
+
+    /**
      * Парсить JSON-строку в структуру
      * @param {string} text
      * @returns {{sheets: Array}}
      */
     function parse(text) {
-        const obj = JSON.parse(text);
+        let obj = JSON.parse(text);
+        if (typeof SchemaV2 !== 'undefined') obj = SchemaV2.normalize(obj);
         if (!obj.sheets || !Array.isArray(obj.sheets)) {
             throw new Error('Неверный формат: ожидается { "sheets": [...] }');
         }
@@ -326,5 +427,8 @@ const Converter = (() => {
         return obj;
     }
 
-    return { xlsxToJson, jsonToXlsx, download, readFile, parse };
+    return {
+        xlsxToJson, jsonToXlsx, download, downloadBlob, readFile, readText, parse,
+        decodeText, detectDelimiter, parseCsv, csvToRows
+    };
 })();

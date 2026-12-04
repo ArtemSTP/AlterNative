@@ -74,9 +74,19 @@ const LocalAPI = (() => {
         return res.json();
     }
 
+    async function deleteFile(filePath) {
+        const encoded = encodeURIComponent(filePath);
+        const res = await fetch(`${baseUrl}/api/files/${encoded}`, { method: 'DELETE' });
+
+        if (!res.ok) {
+            throw apiError('Local API delete', res, await res.json().catch(() => null));
+        }
+        return true;
+    }
+
     function isInitialized() {
         return initialized;
     }
 
-    return { init, getTree, readFile, saveFile, isInitialized };
+    return { init, getTree, readFile, saveFile, deleteFile, isInitialized };
 })();

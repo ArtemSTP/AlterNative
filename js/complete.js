@@ -8,6 +8,7 @@ const Complete = (() => {
     let dict = { words: [], syntax: [] };
     let inputEl = null;
     let hintEl = null;
+    let enabled = true;
 
     // Минимальный YAML: секции words:/syntax:/help: со списком "- item"
     function parse(text) {
@@ -68,6 +69,10 @@ const Complete = (() => {
 
     function refreshHint() {
         if (!inputEl || !hintEl) return;
+        if (!enabled) {
+            hintEl.textContent = '';
+            return;
+        }
         const caret = inputEl.selectionStart == null ? inputEl.value.length : inputEl.selectionStart;
         const word = suggest(inputEl.value, caret);
         hintEl.textContent = word ? 'Tab → ' + word : '';
@@ -75,7 +80,7 @@ const Complete = (() => {
 
     // Подставить текущего кандидата; true, если подставили
     function applySuggestion() {
-        if (!inputEl) return false;
+        if (!inputEl || !enabled) return false;
 
         const caret = inputEl.selectionStart == null ? inputEl.value.length : inputEl.selectionStart;
         const token = currentToken(inputEl.value, caret);
@@ -88,6 +93,11 @@ const Complete = (() => {
         if (inputEl.setSelectionRange) inputEl.setSelectionRange(pos, pos);
         refreshHint();
         return true;
+    }
+
+    function setEnabled(value) {
+        enabled = !!value;
+        if (!enabled && hintEl) hintEl.textContent = '';
     }
 
     function attach(input, hint) {
@@ -108,5 +118,5 @@ const Complete = (() => {
         return dict.help.slice();
     }
 
-    return { load, parse, suggest, applySuggestion, refreshHint, attach, getHelp };
+    return { load, parse, suggest, applySuggestion, refreshHint, setEnabled, attach, getHelp };
 })();

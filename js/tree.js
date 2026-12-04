@@ -12,9 +12,9 @@ const TreeView = (() => {
     function create(container, onSelect) {
 
         function render(items) {
-            // Фильтруем: только JSON-файлы и папки
+            // Фильтруем: таблицы/документы (JSON, markdown) и папки
             const filtered = items.filter(i =>
-                i.type === 'tree' || i.name.toLowerCase().endsWith('.json')
+                i.type === 'tree' || /\.(json|md)$/i.test(i.name)
             );
 
             // Строим вложенную структуру из path
@@ -94,11 +94,106 @@ const TreeView = (() => {
             return frag;
         }
 
+        /**
+         * Отрисовать виртуальное дерево из tree.json.
+         * Узлы приходят готовыми (уже отфильтрованными) и сохраняют порядок файла.
+         * @param {Array<object>} nodes
+         * @param {function(object)} select — клик по файлу, передаёт узел
+         */
+        function buildVirtualNodes(nodes, select, selectFolder) {
+            const frag = document.createDocumentFragment();
+            const list = Array.isArray(nodes) ? nodes : [];
+
+            // Сначала папки со всем содержимым, затем файлы уровня
+            const ordered = list.filter(node => node && !node.file)
+                .concat(list.filter(node => node && node.file));
+
+            for (const node of ordered) {
+                if (node.file) {
+                    const fileEl = document.createElement('div');
+                    fileEl.className = 'tree-file';
+                    fileEl.textContent = node.name;
+                    fileEl.dataset.type = node.type || '';
+                    // Звезда рисуется через ::before, чтобы не менять textContent
+                    if (node.star) {
+                        fileEl.dataset.star = '1';
+                        fileEl.title = 'Вы администратор этого документа';
+                    }
+
+                    if (node.mergeIcon) {
+                        const icon = document.createElement('span');
+                        icon.className = 'tree-merge ' + node.mergeIcon;
+                        icon.textContent = node.mergeIcon === 'alert' ? '!'
+                            : node.mergeIcon === 'ok' ? '✓'
+                                : node.mergeIcon === 'reject' ? '✕' : '◷';
+                        icon.title = node.mergeIcon === 'alert'
+                            ? 'Есть запрос на мерж от пользователя'
+                            : 'Мерж отправлен, ожидает администратора';
+                        fileEl.appendChild(icon);
+                    }
+                    fileEl.addEventListener('click', () => {
+                        container.querySelectorAll('.tree-file.active').forEach(el =>
+                            el.classList.remove('active')
+                        );
+                        fileEl.classList.add('active');
+                        if (select) select(node);
+                    });
+                    frag.appendChild(fileEl);
+                } else {
+                    const folder = document.createElement('div');
+                    folder.className = 'tree-folder';
+
+                    const toggle = document.createElement('div');
+                    toggle.className = 'tree-toggle';
+
+                    const label = document.createElement('span');
+                    label.className = 'tree-label';
+                    label.textContent = node.name;
+                    toggle.appendChild(label);
+
+                    if (node.mergeIcon) {
+                        const icon = document.createElement('span');
+                        icon.className = 'tree-merge ' + node.mergeIcon;
+                        icon.textContent = node.mergeIcon === 'alert' ? '!'
+                            : node.mergeIcon === 'ok' ? '✓'
+                                : node.mergeIcon === 'reject' ? '✕' : '◷';
+                        icon.title = node.mergeIcon === 'alert'
+                            ? 'Есть запрос на мерж от пользователя'
+                            : 'Мерж отправлен, ожидает администратора';
+                        toggle.appendChild(icon);
+                    }
+
+                    toggle.addEventListener('click', () => {
+                        container.querySelectorAll('.tree-toggle.selected').forEach(el =>
+                            el.classList.remove('selected')
+                        );
+                        toggle.classList.add('selected');
+                        folder.classList.toggle('open');
+                        if (selectFolder) selectFolder(node);
+                    });
+
+                    const childrenDiv = document.createElement('div');
+                    childrenDiv.className = 'tree-children';
+                    childrenDiv.appendChild(buildVirtualNodes(node.children, select, selectFolder));
+
+                    folder.appendChild(toggle);
+                    folder.appendChild(childrenDiv);
+                    frag.appendChild(folder);
+                }
+            }
+            return frag;
+        }
+
+        function renderVirtual(nodes, select, selectFolder) {
+            container.innerHTML = '';
+            container.appendChild(buildVirtualNodes(nodes, select || onSelect, selectFolder || null));
+        }
+
         function clear() {
             container.innerHTML = '';
         }
 
-        return { render, clear };
+        return { render, renderVirtual, clear };
     }
 
     // Обратная совместимость: один экземпляр через init/render
@@ -116,5 +211,9 @@ const TreeView = (() => {
         if (singleton) singleton.clear();
     }
 
-    return { create, init, render, clear };
+    function renderVirtual(nodes, onSelectNode, onSelectFolder) {
+        if (singleton) singleton.renderVirtual(nodes, onSelectNode, onSelectFolder);
+    }
+
+    return { create, init, render, renderVirtual, clear };
 })();

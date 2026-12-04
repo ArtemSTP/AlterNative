@@ -1,7 +1,15 @@
 # Режим локального стенда.
 # true  — работать с папкой sandbox/json через test/server.py (только на 127.0.0.1/localhost)
 # false — работать с GitLab (перед публикацией на GitLab Pages / GitHub Pages)
-test_local: true
+test_local: false
 
 # Адрес локального сервиса (порт проверен как свободный)
 local_api: http://127.0.0.1:8787
+
+# Демо на GitHub Pages: публичный репозиторий с SPA и синтетическими документами.
+# SPA читает tree.json/roles.json по анонимному доступу, вход по ролям работает
+# как в локальном режиме. Действует только когда test_local: false
+# (или страница открыта не с loopback).
+# demo_repo: owner/repo
+# demo_branch: main
+# demo_provider: github

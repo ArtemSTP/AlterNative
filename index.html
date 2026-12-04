@@ -9,10 +9,47 @@
 <body>
     <div id="app">
         <header id="toolbar">
-            <div class="toolbar-left">
-                <button id="btn-tree" type="button" class="btn-tree"
-                        aria-controls="tree-panel" aria-expanded="true"
-                        title="Показать/скрыть дерево файлов" aria-label="Дерево файлов">☰</button>
+            <button id="btn-tree" type="button" class="btn-tree"
+                    aria-controls="tree-panel" aria-expanded="true"
+                    title="Показать/скрыть дерево файлов" aria-label="Дерево файлов">☰</button>
+            <div class="toolbar-actions">
+                <button id="btn-actions" type="button" class="btn-actions"
+                        aria-haspopup="true" aria-expanded="false">Действия</button>
+                <div class="toolbar-buttons" hidden>
+                    <button id="btn-create">Создать</button>
+                    <button id="btn-open">Открыть</button>
+                    <button id="btn-save">Сохранить</button>
+                    <button id="btn-apply" disabled>Применить</button>
+                    <button id="btn-return" disabled>Вернуться</button>
+                    <button id="btn-delete" disabled>Удалить</button>
+                    <button id="btn-upload">Загрузить</button>
+                    <button id="btn-download">Скачать</button>
+                </div>
+            </div>
+            <div id="file-name" class="file-name" aria-live="polite" title=""></div>
+            <button id="btn-back" type="button" class="btn-step" disabled
+                    title="Предыдущее действие">←</button>
+            <button id="btn-forward" type="button" class="btn-step" disabled
+                    title="Следующее действие">→</button>
+            <button id="btn-history" type="button" class="btn-history" disabled
+                    aria-haspopup="true" aria-expanded="false"
+                    title="История изменений">История</button>
+            <div id="user-box" class="user-box" hidden>
+                <button id="btn-user" type="button" class="btn-user"
+                        aria-haspopup="true" aria-expanded="false" title="Пользователь и роль">
+                    <span id="user-name" class="user-name"></span>
+                    <span id="user-role" class="role-badge"></span>
+                </button>
+                <div id="user-menu" class="user-menu" hidden>
+                    <button id="btn-logout" type="button">Выйти</button>
+                </div>
+            </div>
+            <button id="btn-settings" type="button" class="btn-settings"
+                    aria-controls="settings-panel" aria-expanded="false"
+                    title="Настройки подключения" aria-label="Настройки подключения">⚙</button>
+        </header>
+        <section id="settings-panel" class="settings-panel" hidden>
+            <div class="settings-fields">
                 <select id="provider" class="gitlab-only" aria-label="Источник данных">
                     <option value="github" selected>GitHub</option>
                     <option value="gitlab">GitLab</option>
@@ -23,45 +60,153 @@
                 <input type="text" id="ref" class="gitlab-only" placeholder="branch (main)" value="main">
                 <input type="text" id="folder" class="gitlab-only" placeholder="папка (необязательно)" value="">
             </div>
-            <div class="toolbar-right">
-                <button id="btn-open">Открыть</button>
-                <button id="btn-save">Сохранить</button>
-                <button id="btn-upload">Загрузить<span class="wide-only"> .xlsx</span></button>
-                <button id="btn-download">Скачать<span class="wide-only"> .xlsx</span></button>
-            </div>
-        </header>
+        </section>
         <main id="content">
             <div id="tree-backdrop" hidden></div>
             <aside id="tree-panel">
                 <div id="tree"></div>
+                <div id="tree-resizer" class="tree-resizer" title="Изменить ширину дерева"></div>
             </aside>
             <section id="view-panel">
                 <div id="sheet-tabs"></div>
                 <div id="table-container">
                     <p class="placeholder">Выберите файл из дерева слева</p>
                 </div>
+                <div id="doc-container" hidden></div>
+
+                <div id="history-overlay" class="history-overlay" hidden></div>
+
+                <aside id="merge-panel" class="merge-panel" hidden>
+                    <div class="merge-title">Мержи</div>
+                    <div id="merge-users" class="merge-users"></div>
+                    <div class="merge-actions">
+                        <button id="merge-accept" type="button" class="btn btn-primary" disabled>Принять</button>
+                        <button id="merge-reject" type="button" class="btn btn-danger" disabled>Отклонить</button>
+                    </div>
+                </aside>
             </section>
         </main>
         <div id="command-area">
+            <button id="btn-split-close" type="button" class="split-close" hidden
+                    title="Закрыть split-режим" aria-label="Закрыть split-режим">×</button>
             <div id="help-banner" class="help-banner" hidden></div>
             <div id="command-error" class="command-error" hidden></div>
-            <input type="text" id="command-input" autocomplete="off" spellcheck="false"
-                   placeholder="Команда: A1 = текст | move D to end | color A1 = red | union A1 -> B2 | B width = 150% | normalize | Tab — подсказка из commands.yaml">
+            <textarea id="command-input" rows="1" autocomplete="off" spellcheck="false"
+                      placeholder="Команда: A1 = текст | move D to end | color A1 = red | union A1 -> B2 | B width = 150% | normalize | вставка markdown-таблицы — в ячейки | split — режим предпросмотра | Tab — подсказка из commands.yaml"></textarea>
             <span id="command-hint" class="command-hint"></span>
         </div>
+
+        <div id="history-menu" class="actions-menu history-menu" hidden role="menu" aria-label="История">
+            <button type="button" role="menuitem" data-history="show">Показать историю</button>
+            <button type="button" role="menuitem" data-history="clear">Очистить историю</button>
+        </div>
+
+        <div id="actions-menu" class="actions-menu" hidden role="menu" aria-label="Действия">
+            <button type="button" role="menuitem" data-target="btn-create">Создать</button>
+            <button type="button" role="menuitem" data-target="btn-open">Открыть</button>
+            <button type="button" role="menuitem" data-target="btn-save">Сохранить</button>
+            <button type="button" role="menuitem" data-target="btn-apply">Применить</button>
+            <button type="button" role="menuitem" data-target="btn-return">Вернуться</button>
+            <button type="button" role="menuitem" data-target="btn-delete">Удалить</button>
+            <button type="button" role="menuitem" data-target="btn-upload">Загрузить</button>
+            <button type="button" role="menuitem" data-target="btn-download">Скачать</button>
+            <button type="button" role="menuitem" data-action="copy">Копировать</button>
+            <button type="button" role="menuitem" data-action="move">Переместить</button>
+            <button type="button" role="menuitem" data-action="merge">Смержить</button>
+            <button type="button" role="menuitem" data-action="clone">Клонировать</button>
+        </div>
+
+        <div id="settings-menu" class="actions-menu settings-menu" hidden role="menu"
+             aria-label="Настройки">
+            <button type="button" role="menuitem" data-settings="admin">Администрирование</button>
+            <button type="button" role="menuitem" data-settings="token">Обновить токен</button>
+        </div>
+
+        <section id="administration-screen" class="login-screen" hidden>
+            <div class="login-card admin-card">
+                <h1 class="login-title">Администрирование</h1>
+
+                <div id="admin-step-form" class="admin-step">
+                    <label class="admin-field">
+                        <span>Имя пользователя</span>
+                        <input type="text" id="admin-username" class="login-input"
+                               placeholder="username" spellcheck="false" autocomplete="off">
+                    </label>
+                    <label class="admin-field">
+                        <span>Роль</span>
+                        <select id="admin-role" class="login-input">
+                            <option value="user">user</option>
+                            <option value="admin">admin</option>
+                        </select>
+                    </label>
+                    <button type="button" id="admin-browse" class="login-guest" disabled>Обзор</button>
+                    <p id="admin-browse-list" class="admin-note" hidden></p>
+                    <div id="admin-error" class="login-error" hidden></div>
+                    <button type="button" id="admin-next" class="login-submit" disabled>Далее</button>
+                    <button type="button" id="admin-close" class="login-guest">Закрыть</button>
+                </div>
+
+                <div id="admin-step-token" class="admin-step" hidden>
+                    <p class="login-subtitle">Токен пользователя <b id="admin-token-name"></b></p>
+                    <input type="password" id="admin-token" class="login-input"
+                           placeholder="необязательно, не сохраняется">
+                    <div id="admin-token-error" class="login-error" hidden></div>
+                    <button type="button" id="admin-save" class="login-submit">Далее</button>
+                    <button type="button" id="admin-token-back" class="login-guest">Назад</button>
+                </div>
+
+                <div id="admin-step-done" class="admin-step" hidden>
+                    <p class="login-subtitle">Передайте пользователю имя для входа:</p>
+                    <p id="admin-done-name" class="admin-done-name"></p>
+                    <button type="button" id="admin-done" class="login-submit">Готово</button>
+                </div>
+            </div>
+        </section>
+
+        <section id="login-screen" class="login-screen" hidden>
+            <form id="login-form" class="login-card" autocomplete="off">
+                <h1 class="login-title">Excel Viewer</h1>
+                <p class="login-subtitle">Вход по имени пользователя или токену создателя</p>
+                <input type="text" id="login-pair" class="login-input"
+                       placeholder="имя пользователя или токен" spellcheck="false" autocomplete="off">
+                <input type="password" id="login-secret" class="login-input"
+                       placeholder="токен доступа (PAT)" autocomplete="off" hidden>
+                <div id="login-error" class="login-error" hidden></div>
+                <button type="submit" id="login-submit" class="login-submit">Войти</button>
+                <button type="button" id="login-guest" class="login-guest">Войти как гость</button>
+                <p id="login-hint" class="login-hint" hidden></p>
+            </form>
+        </section>
+
     </div>
 
-    <input type="file" id="file-input" accept=".xlsx" hidden>
+    <input type="file" id="file-input" accept=".xlsx,.docx,.md,.markdown" hidden>
+    <input type="file" id="table-input" accept=".xlsx,.csv,.md,.markdown" hidden>
+    <input type="file" id="image-input" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hidden>
 
     <script src="vendor/exceljs.min.js"></script>
+    <script src="vendor/html2canvas.min.js"></script>
     <script src="js/config.js"></script>
     <script src="js/mode.js"></script>
     <script src="js/api.js"></script>
     <script src="js/github-api.js"></script>
     <script src="js/local-api.js"></script>
+    <script src="js/schema-v2.js"></script>
     <script src="js/converter.js"></script>
+    <script src="js/markdown.js"></script>
+    <script src="js/image-tools.js"></script>
+    <script src="js/tablepager.js"></script>
+    <script src="js/docx.js"></script>
+    <script src="js/pdf.js"></script>
     <script src="js/tree.js"></script>
+    <script src="js/roles.js"></script>
+    <script src="js/identity.js"></script>
+    <script src="js/identity-local.js"></script>
+    <script src="js/identity-git.js"></script>
+    <script src="js/vtree.js"></script>
     <script src="js/view.js"></script>
+    <script src="js/docview.js"></script>
+    <script src="js/pageshot.js"></script>
     <script src="js/dialog.js"></script>
     <script src="js/draft.js"></script>
     <script src="js/commands.js"></script>
