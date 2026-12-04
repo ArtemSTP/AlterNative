@@ -1,0 +1,22 @@
+{
+  "doc": true,
+  "version": 1,
+  "type": "markdown",
+  "page": {
+    "width": 794,
+    "height": 1123,
+    "padding": 48
+  },
+  "blocks": [
+    {
+      "type": "paragraph",
+      "text": "## Новый документ",
+      "id": "b-mx8stbbw-f3nxp"
+    }
+  ],
+  "logs": {
+    "events": [],
+    "cursor": 0,
+    "saveRequested": false
+  }
+}
